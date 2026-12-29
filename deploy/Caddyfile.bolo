@@ -1,5 +1,6 @@
-# Bolo's site block, appended to the box's /home/ec2-user/n8n/Caddyfile (shared with medioo, drugdb and n8n).
-# Apply only with the procedure in docs/RUNBOOK.md (in-place write, validate, reload, compare the other tenants).
+# RETIRED for bolo.eliooo.org: Bolo now runs on the GCP VM behind deploy/Caddyfile.edge. This is the block still in the
+# EC2 box's /home/ec2-user/n8n/Caddyfile (shared with medioo, drugdb and n8n): it serves the old sslip.io redirect, and
+# Bolo again if we go back (docs/RUNBOOK.md, "Going back to EC2").
 bolo.eliooo.org {
 	encode zstd gzip
 

@@ -3,6 +3,7 @@ package app.bolo.talk.adapter.in.ws;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.PingMessage;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -101,5 +102,39 @@ class QueuedOutputTest {
         while (closed.get() == null && System.currentTimeMillis() < until) Thread.sleep(10);
         assertThat(sent).hasSize(1);
         assertThat(closed.get()).isEqualTo(CloseStatus.NORMAL);
+    }
+
+    /** Cloudflare closes a socket that is silent for about 100 s; a paused talk is silent for up to 30 minutes. */
+    @Test
+    void aSilentSocketIsPingedAgainAndAgainAndStillCloses() throws Exception {
+        QueuedOutput out = new QueuedOutput(session(false), JsonMapper.builder().build(), 4 * 1024 * 1024, 50);
+        long until = System.currentTimeMillis() + 2000;
+        while (sent.size() < 3 && System.currentTimeMillis() < until) Thread.sleep(10);
+        assertThat(sent).hasSizeGreaterThanOrEqualTo(3).allMatch(m -> m instanceof PingMessage);
+        out.send(Map.of("type", "resumed"));
+        out.close(false);
+        until = System.currentTimeMillis() + 2000;
+        while (out.writerAlive() && System.currentTimeMillis() < until) Thread.sleep(10);
+        assertThat(sent.getLast()).isInstanceOf(TextMessage.class);
+        assertThat(closed.get()).isEqualTo(CloseStatus.NORMAL);
+    }
+
+    @Test
+    void theDefaultPingIsWellInsideCloudflaresLimit() {
+        assertThat(QueuedOutput.PING_AFTER_MS).isLessThanOrEqualTo(45_000);
+    }
+
+    /** A learner whose connection vanished: the ping can't be written, so the socket is given up and the writer stops. */
+    @Test
+    void aPingThatCannotBeWrittenClosesTheSocket() throws Exception {
+        WebSocketSession s = session(false);
+        doAnswer(i -> {
+            throw new java.io.IOException("gone");
+        }).when(s).sendMessage(any());
+        QueuedOutput out = new QueuedOutput(s, JsonMapper.builder().build(), 4 * 1024 * 1024, 50);
+        long until = System.currentTimeMillis() + 2000;
+        while (out.writerAlive() && System.currentTimeMillis() < until) Thread.sleep(10);
+        assertThat(out.writerAlive()).isFalse();
+        assertThat(closed.get()).isEqualTo(CloseStatus.SESSION_NOT_RELIABLE);
     }
 }

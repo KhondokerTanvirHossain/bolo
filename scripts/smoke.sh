@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Production smoke test: Bolo answers correctly, and the box's other tenants still answer.
+# Production smoke test: Bolo answers correctly, and the other sites on the VM and on the old EC2 box still answer.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source scripts/box.sh
@@ -39,10 +39,12 @@ check "HSTS header" yes "$(curl -s -I --max-time 15 "$BOLO_URL/" | grep -qi '^st
 check "talk socket refuses a visitor without a session" 403 "$(code --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
   -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Origin: $BOLO_URL" \
   "$BOLO_URL/ws/talk/00000000-0000-0000-0000-000000000000")"
+# Still served by the old EC2 box's Caddy.
 check "old sslip.io address redirects here" "301 $BOLO_URL/x?y=1" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 15 'https://bolo.13-205-14-249.sslip.io/x?y=1')"
 
 echo "Other tenants (must be unchanged by any Bolo deploy)"
-for url in https://medioo.eliooo.org/ https://drugdb.eliooo.org/ https://n8n.eliooo.org/; do
+for url in https://tanvir.eliooo.org/ https://eliooo.org/ https://clinioo.eliooo.org/ \
+           https://medioo.eliooo.org/ https://drugdb.eliooo.org/ https://n8n.eliooo.org/; do
   c=$(code "$url"); [[ "$c" =~ ^(2|3)[0-9][0-9]$ ]] && check "$url" "$c" "$c" || check "$url" "2xx/3xx" "$c"
 done
 exit $fail

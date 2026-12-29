@@ -24,6 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class MemoryApiAcceptanceTest extends PostgresTestBase {
 
+    /** Relative to today: a follow-up drops 30 days after it was said, so a fixed date makes these tests expire. */
+    static final LocalDate SAID = LocalDate.now().minusDays(3);
+
     @LocalServerPort int port;
     @Autowired MemoryPort memory;
     TalkTestClient client;
@@ -39,7 +42,7 @@ class MemoryApiAcceptanceTest extends PostgresTestBase {
 
     static MemoryNote sample() {
         return new MemoryNote(List.of(new Line("a1", "Works as a software tester in Dhaka")),
-                List.of(new MemoryThread("t1", MemoryThread.Kind.WORRY, "Nervous about the Monday meeting", LocalDate.of(2026, 11, 10), null, null, null)),
+                List.of(new MemoryThread("t1", MemoryThread.Kind.WORRY, "Nervous about the Monday meeting", SAID, null, null, null)),
                 List.of(new Line("i1", "Cricket")), List.of("Secret recent topic"));
     }
 
@@ -65,7 +68,7 @@ class MemoryApiAcceptanceTest extends PostgresTestBase {
         assertThat((String) JsonPath.read(body, "$.followUps[0].id")).isEqualTo("t1");
         assertThat((String) JsonPath.read(body, "$.followUps[0].kind")).isEqualTo("worry");
         assertThat((String) JsonPath.read(body, "$.followUps[0].text")).isEqualTo("Nervous about the Monday meeting");
-        assertThat((String) JsonPath.read(body, "$.followUps[0].said")).isEqualTo("2026-11-10");
+        assertThat((String) JsonPath.read(body, "$.followUps[0].said")).isEqualTo(SAID.toString());
         assertThat((String) JsonPath.read(body, "$.about[0].text")).isEqualTo("Works as a software tester in Dhaka");
         assertThat((String) JsonPath.read(body, "$.interests[0].text")).isEqualTo("Cricket");
         assertThat(body).doesNotContain("Secret recent topic").doesNotContain("openedTalk");

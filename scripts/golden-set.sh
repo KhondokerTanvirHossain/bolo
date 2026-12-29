@@ -12,8 +12,8 @@ JAVA="$(echo "$CMD" | sed -n 1p)"
 CP="$(echo "$CMD" | sed -n 2p)"
 source "$ROOT/scripts/box.sh"
 if [[ "$MODE" != "--offline" ]]; then
-  BOLO_AZURE_SPEECH_KEY="$(box 'grep -m1 "^BOLO_AZURE_SPEECH_KEY=" ~/bolo/bolo.env | cut -d= -f2-')"
-  BOLO_AZURE_SPEECH_REGION="$(box 'grep -m1 "^BOLO_AZURE_SPEECH_REGION=" ~/bolo/bolo.env | cut -d= -f2- || true')"
+  BOLO_AZURE_SPEECH_KEY="$(box 'grep -m1 "^BOLO_AZURE_SPEECH_KEY=" /opt/web-sites/bolo/bolo.env | cut -d= -f2-')"
+  BOLO_AZURE_SPEECH_REGION="$(box 'grep -m1 "^BOLO_AZURE_SPEECH_REGION=" /opt/web-sites/bolo/bolo.env | cut -d= -f2- || true')"
   if [[ -z "$BOLO_AZURE_SPEECH_KEY" ]]; then echo "No Azure key found on the box." >&2; exit 2; fi
   export BOLO_AZURE_SPEECH_KEY BOLO_AZURE_SPEECH_REGION
 fi

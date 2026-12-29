@@ -41,7 +41,7 @@ final class SessionCookie {
         return ResponseCookie.from(name(secure), "").httpOnly(true).secure(secure).sameSite("Lax").path("/").maxAge(0).build().toString();
     }
 
-    /** The client address for rate limits: Caddy sets X-Forwarded-For to the real client; the API port isn't public. */
+    /** The client address for rate limits: bolo-edge replaces X-Forwarded-For with Cloudflare's CF-Connecting-IP. */
     static String clientKey(HttpServletRequest req) {
         String forwarded = req.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) return forwarded.split(",")[0].trim();

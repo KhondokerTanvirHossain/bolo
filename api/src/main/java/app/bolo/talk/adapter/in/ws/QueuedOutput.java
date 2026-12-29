@@ -4,6 +4,7 @@ import app.bolo.talk.application.port.in.TalkOutput;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.PingMessage;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -12,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -27,18 +29,27 @@ final class QueuedOutput implements TalkOutput {
     private record Close(CloseStatus status) {
     }
 
+    /** Silence this long sends a ping: Cloudflare closes a socket after about 100 s with no traffic (a paused talk). */
+    static final long PING_AFTER_MS = 30_000;
+
     private final WebSocketSession session;
     private final JsonMapper json;
     private final long maxQueuedBytes;
+    private final long pingAfterMs;
     private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
     private final AtomicLong queuedBytes = new AtomicLong();
     private final AtomicBoolean closing = new AtomicBoolean();
     private final Thread writer;
 
     QueuedOutput(WebSocketSession session, JsonMapper json, long maxQueuedBytes) {
+        this(session, json, maxQueuedBytes, PING_AFTER_MS);
+    }
+
+    QueuedOutput(WebSocketSession session, JsonMapper json, long maxQueuedBytes, long pingAfterMs) {
         this.session = session;
         this.json = json;
         this.maxQueuedBytes = maxQueuedBytes;
+        this.pingAfterMs = pingAfterMs;
         this.writer = Thread.ofVirtual().name("talk-writer").start(this::drain);
     }
 
@@ -82,7 +93,8 @@ final class QueuedOutput implements TalkOutput {
     private void drain() {
         try {
             while (true) {
-                Object item = queue.take();
+                Object item = queue.poll(pingAfterMs, TimeUnit.MILLISECONDS);
+                if (item == null) item = new PingMessage();
                 if (item instanceof Close c) {
                     if (session.isOpen()) session.close(c.status());
                     return;

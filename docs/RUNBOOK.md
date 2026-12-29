@@ -4,44 +4,102 @@
 
 | What | Value |
 | --- | --- |
-| URL | https://bolo.eliooo.org (A record to the box; the first address, bolo.13-205-14-249.sslip.io, redirects here permanently) |
-| Box | the shared elioo EC2 `ec2-13-205-14-249.ap-south-1.compute.amazonaws.com`, user `ec2-user` (tenants: medioo, drugdb, n8n, Bolo) |
-| SSH key | `~/Documents/000_office/umr/aws/bdemr-text-analysis.pem` (see `scripts/box.sh`) |
-| Containers | `bolo-api` (512 MB cap), `bolo-web` (256 MB), `bolo-db` Postgres 17 (256 MB, volume `bolo_pgdata`); compose project `bolo` in `~/bolo/` |
-| Config | `~/bolo/bolo.env`, mode 600 (template: `deploy/bolo.env.example`) |
-| Routing | Bolo's site block in the shared `~/n8n/Caddyfile` (copy: `deploy/Caddyfile.bolo`); Caddy reaches the containers by name on `n8n_edge` |
+| URL | https://bolo.eliooo.org (proxied by Cloudflare, through the tunnel `eliooo-web-sites`) |
+| Server | the GCP VM `eliooo-sg-01` (project `project-de2c5a21-3bae-4891-b9d`, zone `asia-southeast1-b`, 35.187.237.116), user `tanvirhossain`. Shared with Clinioo, `tanvir-web` and `elioo-web` |
+| SSH | `~/.ssh/google_compute_engine`, see `scripts/box.sh`. `ssh …` below means `source scripts/box.sh; box …` |
+| Containers | `bolo-edge` Caddy (48 MB cap), `bolo-api` (512 MB), `bolo-web` (256 MB), `bolo-db` Postgres 17 (256 MB, volume `bolo_bolo_pgdata`); compose project `bolo` in `/opt/web-sites/bolo/` |
+| Config | `/opt/web-sites/bolo/bolo.env`, mode 600 (template: `deploy/bolo.env.example`) |
+| Routing | Cloudflare → `cloudflared-web` → `http://bolo-edge:8080` (`deploy/Caddyfile.edge`) → `bolo-api:8080` or `bolo-web:3000` |
+| Networks | `web_edge` (shared, only `bolo-edge` joins), `bolo_app` (edge, api, web; the way out), `bolo_internal` (api and database, no way out) |
+
+**Never touch from here:** `/opt/clinioo`, any `clinioo-*` container, any `clinioo_*` network, the tunnel named
+`eliooo-sg-01`, and `cloudflared-web`, `tanvir-web` and `elioo-web-*`. No global `docker prune`, no published ports, no
+firewall changes.
+
+The VM's IP isn't reserved. If it changes, update `scripts/box.sh` and this Mac's `known_hosts`, reading the new host key
+over gcloud, never with ssh-keyscan:
+
+```bash
+gcloud compute ssh eliooo-sg-01 --project=project-de2c5a21-3bae-4891-b9d --zone=asia-southeast1-b --quiet \
+  --command='cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub'      # then add "<ip> <that line>" to ~/.ssh/known_hosts
+```
 
 ## Deploy
 
 ```bash
 scripts/deploy.sh            # builds amd64 images locally, ships them over SSH, restarts, waits for health, runs smoke
-scripts/smoke.sh             # any time: Bolo's checks plus the other tenants' status codes
+scripts/smoke.sh             # any time: Bolo's checks plus the other sites' status codes
+bash deploy/test-edge.sh     # after changing deploy/Caddyfile.edge or the compose networks (CI runs it too)
 ```
 
-Nothing is built on the box (it has 2 vCPU, no swap and other tenants). The deploy keeps the current and previous
-image tags; older `bolo-*` images are removed. It never touches another tenant's images or containers.
+Nothing is built on the VM (2 vCPU, 4 GB shared). A deploy stops if `/` has less than 2 GB free, which Clinioo's deploys
+need. It keeps the current and previous image tags and removes older `bolo-*` images; it never touches another site's
+images or containers. `SKIP_SMOKE=1 scripts/deploy.sh` leaves out the public smoke test, for a server DNS doesn't point at yet.
 
-## Rollback
+## Rollback (an older Bolo on the same server)
 
 ```bash
-ssh … 'cat ~/bolo/TAG; docker images bolo-api'          # find the previous tag
-ssh … 'cd ~/bolo && IMAGE_TAG=<prev> docker-compose --env-file bolo.env -p bolo -f compose.yml up -d'
+ssh … 'cat /opt/web-sites/bolo/PREV_TAG; docker images bolo-api'          # find the previous tag
+ssh … 'cd /opt/web-sites/bolo && IMAGE_TAG=<prev> docker compose --env-file bolo.env -p bolo -f compose.yml up -d'
 ```
 
-## Editing Bolo's Caddy block
+## bolo-edge
 
-The Caddyfile is shared by four tenants and bind-mounted as a single file. Follow the elioo runbook procedure exactly:
-record the status codes of medioo.eliooo.org, drugdb.eliooo.org and n8n.eliooo.org; `cp Caddyfile Caddyfile.bak-<date>`;
-write **in place** (`cat new > Caddyfile`, never `sed -i`/`mv`); `docker exec n8n-caddy-1 cat /etc/caddy/Caddyfile | diff - Caddyfile`
-prints nothing; `caddy validate`; `caddy reload`; compare the three status codes; restore the backup on any change.
+- Change `deploy/Caddyfile.edge`, run `bash deploy/test-edge.sh`, commit and deploy. The deploy restarts bolo-edge only
+  when the file changed (which drops live talks, as every deploy does).
+- **Client address:** it replaces `X-Forwarded-For` with Cloudflare's `CF-Connecting-IP`, because the guest limit trusts
+  the first value and a visitor could send a fake one.
+- **Pages say `no-transform`**, so Cloudflare doesn't rewrite the email on /privacy, /terms and /refund or inject its
+  script (both break React hydration). Cloudflare then doesn't compress them either, so bolo-edge must.
+- **`/sw.js` and `/worklets/*` say `private, no-cache`,** otherwise Cloudflare keeps them 4 hours in browsers.
+- **Cloudflare closes a WebSocket after about 100 s with no traffic either way.** A paused talk is silent for up to
+  30 minutes, so the api pings every open talk after 30 s without sending anything (`QueuedOutput.PING_AFTER_MS`).
+
+## Going back to EC2 (until EC2's Bolo is retired)
+
+The old containers, database, media and Caddy block are still on `ec2-user@ec2-13-205-14-249.ap-south-1.compute.amazonaws.com`
+(key `~/Documents/000_office/umr/aws/bdemr-text-analysis.pem`, folder `~/bolo`, `docker-compose` with a hyphen). Never run
+bolo-api on both servers at once: both would send reminders and run the audio retention job.
+
+**Nobody has used the new server yet** (EC2's data is still current):
+
+1. VM: `docker stop bolo-api`.
+2. EC2: `docker start bolo-api bolo-web`.
+3. Cloudflare: delete the `bolo` route from the tunnel `eliooo-web-sites` and the `bolo` DNS record if it is still there, then
+   add an A record `bolo` → `13.205.14.249`, **DNS only**.
+
+**People have used the new server** (EC2's data is out of date; starting it as it is would lose their talks):
+
+1. VM: `docker stop bolo-api bolo-web`. Nothing new can be written now.
+2. VM: dump the database and archive the media, and note every table's `count(*)`:
+   ```bash
+   mkdir -m 700 /opt/web-sites/bolo/back-to-ec2 && cd /opt/web-sites/bolo/back-to-ec2 && umask 077
+   docker exec bolo-db pg_dump -U bolo -d bolo -Fc > bolo.dump
+   docker run --rm -v bolo_bolo_media:/m:ro postgres:17-alpine tar -C /m --numeric-owner -cf - . > media.tar
+   ```
+3. Pipe both to EC2 into a new folder with mode 700. Keep EC2's old data: dump its database there first.
+4. EC2, with only bolo-db running: restore into a **new** database, compare every table's count, then swap the names:
+   ```bash
+   docker exec bolo-db createdb -U bolo bolo_new
+   docker exec -i bolo-db pg_restore -U bolo -d bolo_new --exit-on-error --single-transaction < bolo.dump
+   docker exec bolo-db psql -U bolo -d postgres -c 'alter database bolo rename to bolo_old' -c 'alter database bolo_new rename to bolo'
+   ```
+5. EC2: unpack the media over the volume and check that the number of files and the checksums match. Files deleted on the
+   VM since the move (retention, "Delete everything") must be deleted here too, so compare the two file lists.
+   ```bash
+   docker run --rm -i -v bolo_bolo_media:/m postgres:17-alpine tar -C /m --numeric-owner -xpf - < media.tar
+   ```
+6. EC2 must run the same code or newer: Flyway refuses a database from a later version. If Bolo was deployed since the
+   move, load those images on EC2 first.
+7. EC2: `docker start bolo-api bolo-web`. Then the DNS steps above.
 
 ## Talking with Bolo (voice loop)
 
 - Vendors: Azure AI Speech (STT + TTS, free F0 tier, `centralindia`) and Claude (`claude-haiku-5-5`). Keys live only in
-  `~/bolo/bolo.env` as `BOLO_AZURE_SPEECH_KEY`, `BOLO_AZURE_SPEECH_REGION` and `BOLO_ANTHROPIC_API_KEY`. Add or rotate
+  `/opt/web-sites/bolo/bolo.env` as `BOLO_AZURE_SPEECH_KEY`, `BOLO_AZURE_SPEECH_REGION` and `BOLO_ANTHROPIC_API_KEY`. Add or rotate
   one without it touching chat, history or the repo:
-  `ssh -t … 'read -rsp "key: " k; echo; sed -i "/^BOLO_ANTHROPIC_API_KEY=/d" ~/bolo/bolo.env; printf "BOLO_ANTHROPIC_API_KEY=%s\n" "$k" >> ~/bolo/bolo.env'`,
-  then `docker-compose … up -d bolo-api` (or the next deploy) picks it up.
+  `ssh -t … 'read -rsp "key: " k; echo; sed -i "/^BOLO_ANTHROPIC_API_KEY=/d" /opt/web-sites/bolo/bolo.env; printf "BOLO_ANTHROPIC_API_KEY=%s\n" "$k" >> /opt/web-sites/bolo/bolo.env'`,
+  then `docker compose … up -d bolo-api` (or the next deploy) picks it up.
 - `compose.prod.yml` pins `BOLO_SPEECH_VENDOR=azure` and `BOLO_LLM_VENDOR=anthropic`; the app's defaults are fakes.
 - Live talks at once: `BOLO_TALK_MAX_LIVE` (default 1; production 4 in `compose.prod.yml` since the Speech resource moved to
   S0 on 2026-11-09). Above the cap a learner is told "Bolo is in another talk right now". bolo-api has 512 MB: raise with care.
@@ -178,7 +236,7 @@ The goal: someone who has never seen Bolo gets from opening it to talk to feedba
 ## Accounts (Google sign-in) and the closed beta
 
 - **Sign-in:** Firebase Auth with Google, popup only (desktop beta), project `bolo-d44c2`.
-  - The four public values `BOLO_FIREBASE_API_KEY`, `_AUTH_DOMAIN`, `_PROJECT_ID` and `_APP_ID` live in `~/bolo/bolo.env`.
+  - The four public values `BOLO_FIREBASE_API_KEY`, `_AUTH_DOMAIN`, `_PROJECT_ID` and `_APP_ID` live in `/opt/web-sites/bolo/bolo.env`.
   - The API serves them at `GET /api/auth/config`, and the web reads them at runtime.
   - No service account: the API verifies ID tokens against Google's securetoken keys (iss and aud = the project; email verified; a sign-in within the last 5 minutes).
   - Without the four values sign-in is off: nobody can make an account, and guests still can't talk or practise (only
@@ -199,7 +257,7 @@ The goal: someone who has never seen Bolo gets from opening it to talk to feedba
   - A new guest or a new Google account needs an invite link; returning learners never do.
   - **Make one:** `scripts/invite.sh "<who it's for>" <max-uses>` prints `https://bolo.eliooo.org/?invite=CODE`.
   - **See them:** `scripts/box.sh` then `box "docker exec bolo-db psql -U bolo -d bolo -c 'select code,label,max_uses,uses from invite'"`.
-  - **The checks' own invite:** the smoke test and live probes use `~/bolo/probe-invite` on the box (`scripts/probe-invite.sh` creates it).
+  - **The checks' own invite:** the smoke test and live probes use `/opt/web-sites/bolo/probe-invite` on the box (`scripts/probe-invite.sh` creates it).
 
 ## Me, Privacy and deletion
 
@@ -453,10 +511,10 @@ Me → Speaking → **Time to answer** (Automatic, Quick, Normal, Relaxed) and *
   a local day, never on a day the learner started a talk or has no talk available). After 3 ignored in a row they stop;
   7 days later one "We're here whenever you're ready."; opening Bolo starts them again. The line comes from Bolo's notes
   (written after each talk that changes them), else a plain line; Keep it private → "Time for today's talk."
-- **Keys.** `BOLO_VAPID_PUBLIC_KEY` / `BOLO_VAPID_PRIVATE_KEY` live only in `~/bolo/bolo.env`, made on the box, never
-  printed or copied off it:
+- **Keys.** `BOLO_VAPID_PUBLIC_KEY` / `BOLO_VAPID_PRIVATE_KEY` live only in `/opt/web-sites/bolo/bolo.env`, made on the server and
+  never printed (copied once, server to server, in the move from EC2):
   ```
-  cd ~/bolo && umask 077 && openssl ecparam -name prime256v1 -genkey -noout -out /tmp/vapid.pem \
+  cd /opt/web-sites/bolo && umask 077 && openssl ecparam -name prime256v1 -genkey -noout -out /tmp/vapid.pem \
     && echo "BOLO_VAPID_PUBLIC_KEY=$(openssl ec -in /tmp/vapid.pem -pubout -outform DER 2>/dev/null | tail -c 65 | base64 | tr '+/' '-_' | tr -d '=\n')" >> bolo.env \
     && echo "BOLO_VAPID_PRIVATE_KEY=$(openssl pkcs8 -topk8 -nocrypt -in /tmp/vapid.pem -outform DER | base64 | tr -d '\n')" >> bolo.env \
     && rm /tmp/vapid.pem && grep -c BOLO_VAPID_ bolo.env
@@ -510,5 +568,5 @@ Me → Speaking → **Time to answer** (Automatic, Quick, Normal, Relaxed) and *
 - **Opener:** a free talk with history offers three things (last topic or follow-up, another from history, a curious question from `TopicBank.curious()`); fixed per talk id. Standup, IELTS and the teacher never use the memory opener.
 - **Coach:** Grammar and Vocabulary cards (`kind` `grammar` / `vocabulary` in the debrief body); at most 5 cards.
 - **Bangla:** a turn whose English confidence is under `bolo.talk.bangla.max-english-confidence` (0.85), has no score yet, or has speech but no words, is checked once by Azure language identification, English or Bangla (`AzureBanglaSpeech`, SDK, at most 60 s of audio). The check starts when the learner pauses (with the speculative reply); the end of the turn waits at most `bolo.talk.bangla.timeout-ms` (3500). Accepted as Bangla when Azure names bn-IN and the text is Bangla script with confidence ≥ `bolo.talk.bangla.min-bangla-confidence` (0.6). Every Bangla turn waits for the safety classifier before Bolo answers, and a failed classifier counts as a crisis. Cost: about one extra recognition of the turn for each checked turn (accented learners: many turns).
-  - To switch it off without a deploy: add `BOLO_TALK_BANGLA_ENABLED=false` to `~/bolo/bolo.env` and restart the API container (deploy.sh procedure). The thresholds can be set the same way (`BOLO_TALK_BANGLA_MAX_ENGLISH_CONFIDENCE`, `BOLO_TALK_BANGLA_MIN_BANGLA_CONFIDENCE`).
+  - To switch it off without a deploy: add `BOLO_TALK_BANGLA_ENABLED=false` to `/opt/web-sites/bolo/bolo.env` and restart the API container (deploy.sh procedure). The thresholds can be set the same way (`BOLO_TALK_BANGLA_MAX_ENGLISH_CONFIDENCE`, `BOLO_TALK_BANGLA_MIN_BANGLA_CONFIDENCE`).
   - Logs never carry the recognised text; a failure logs `bangla recognition failed for talk <id>: <exception class>`.

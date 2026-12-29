@@ -18,6 +18,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: api-test-reports, path: api/build/reports/tests }
 
+  edge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: bolo-edge (routing, headers, redirect, client address, WebSocket) and compose networks
+        run: bash deploy/test-edge.sh
+
   web:
     runs-on: ubuntu-24.04
     defaults: { run: { working-directory: web } }

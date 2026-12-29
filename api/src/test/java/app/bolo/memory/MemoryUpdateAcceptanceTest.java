@@ -148,10 +148,11 @@ class MemoryUpdateAcceptanceTest extends PostgresTestBase {
 
     @Test
     void keptLinesKeepTheirIdsAndOpenedMarks() {
-        MemoryThread t = new MemoryThread("k1", MemoryThread.Kind.WORRY, "Nervous about Monday", LocalDate.of(2026, 11, 10), null,
+        LocalDate said = LocalDate.now().minusDays(3); // relative: a follow-up drops 30 days after it was said
+        MemoryThread t = new MemoryThread("k1", MemoryThread.Kind.WORRY, "Nervous about Monday", said, null,
                 java.time.Instant.parse("2026-11-12T00:00:00Z"), 3);
         seed(new MemoryNote(List.of(), List.of(t), List.of(), List.of()));
-        llm.memoryReply("{\"about\":[],\"threads\":[{\"id\":\"k1\",\"kind\":\"worry\",\"text\":\"Still nervous about Monday\",\"said\":\"2026-11-10\",\"due\":\"\"},"
+        llm.memoryReply("{\"about\":[],\"threads\":[{\"id\":\"k1\",\"kind\":\"worry\",\"text\":\"Still nervous about Monday\",\"said\":\"" + said + "\",\"due\":\"\"},"
                 + "{\"id\":\"zz-made-up\",\"kind\":\"prep\",\"text\":\"Practising answers\",\"said\":\"2026-11-13\",\"due\":\"\"}],\"interests\":[],\"topic\":\"Monday\"}");
         memory.update(talk, learner);
         MemoryThread kept = note().threads().stream().filter(x -> x.id().equals("k1")).findFirst().orElseThrow();

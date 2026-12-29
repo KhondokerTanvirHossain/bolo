@@ -1,0 +1,58 @@
+# bolo-edge: the front door on the GCP VM, between the Cloudflare tunnel (cloudflared-web) and Bolo's containers.
+# Cloudflare terminates TLS, so this listens on plain :8080 inside Docker only. Tests: bash deploy/test-edge.sh
+{
+	auto_https off
+	admin off
+}
+
+(to_backend) {
+	reverse_proxy {args[0]} {
+		# The guest limit trusts the first X-Forwarded-For value, and Cloudflare appends to whatever a visitor sent.
+		# CF-Connecting-IP is always set by Cloudflare itself, so it replaces the whole header.
+		header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+:8080 {
+	# The tunnel passes plain-http visits through. Health checks carry no such header and are not redirected.
+	@http header X-Forwarded-Proto http
+	redir @http https://{host}{uri} 301
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+		-Server
+	}
+
+	# Pages: no-transform stops Cloudflare rewriting emails and injecting its script, which breaks React hydration.
+	# Caddy doesn't compress a response that already says no-transform; this works because header operations with a
+	# response match run last, after encode has decided. deploy/test-edge.sh checks it.
+	header {
+		match header Content-Type text/html*
+		>Cache-Control "^(.+)$" "$1, no-transform"
+	}
+	header {
+		match header Content-Type text/html*
+		?Cache-Control "no-transform"
+	}
+
+	# Not fingerprinted: without "private" Cloudflare would cache these and keep them 4 hours in browsers.
+	@unversioned path /sw.js /worklets/*
+	header @unversioned >Cache-Control "private, no-cache"
+
+	handle /api/* {
+		import to_backend bolo-api:8080
+	}
+	handle /ws/* {
+		import to_backend bolo-api:8080
+	}
+	handle {
+		import to_backend bolo-web:3000
+	}
+}
