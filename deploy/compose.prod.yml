@@ -8,7 +8,8 @@ x-logging: &logging
 
 services:
   bolo-db:
-    image: postgres:17-alpine
+    # An exact version: Clinioo runs postgres:17-alpine on this VM, and pulling that tag makes its next deploy restart its database.
+    image: postgres:17.12-alpine
     container_name: bolo-db
     logging: *logging
     restart: unless-stopped
@@ -70,7 +71,7 @@ services:
 
   # The tunnel's target (http://bolo-edge:8080): routing, security headers, caching, the real client address.
   bolo-edge:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     container_name: bolo-edge
     logging: *logging
     restart: unless-stopped

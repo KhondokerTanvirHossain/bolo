@@ -12,7 +12,7 @@ docker network create "$T" >/dev/null
 docker run -d --name "$T-stub" --network "$T" --network-alias bolo-api --network-alias bolo-web \
   -v "$PWD/test/stub.mjs:/stub.mjs:ro" node:22-alpine node /stub.mjs >/dev/null
 docker run -d --name "$T" --network "$T" --network-alias bolo-edge -m 48m -p 127.0.0.1::8080 \
-  -v "$PWD/Caddyfile.edge:/etc/caddy/Caddyfile:ro" caddy:2-alpine >/dev/null
+  -v "$PWD/Caddyfile.edge:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine >/dev/null
 BASE="http://$(docker port "$T" 8080/tcp | head -1)"
 for _ in $(seq 1 50); do curl -fs -o /dev/null "$BASE/" && break; sleep 0.2; done
 
@@ -95,6 +95,8 @@ check "the database is alone with bolo-api" "bolo-api bolo-db" "$(facts "on('bol
 check "bolo_app can reach out, bolo_internal can't" "False True" "$(facts "c['networks']['bolo_app'].get('internal', False), c['networks']['bolo_internal'].get('internal', False)")"
 check "no published ports" "[]" "$(facts "[k for k, v in s.items() if v.get('ports')]")"
 check "every service has a memory cap and log limits" "[]" "$(facts "[k for k, v in s.items() if not v.get('mem_limit') or 'max-size' not in v.get('logging', {}).get('options', {})]")"
+# A loose tag (17-alpine) is shared with the VM's other apps: pulling it here moves it under them.
+check "shared images have an exact version" "[]" "$(facts "[k for k, v in s.items() if not v['image'].startswith('bolo-') and v['image'].split(':')[-1].split('-')[0].count('.') < 1 + (k == 'bolo-edge')]")"
 check "the volumes keep their names" "bolo_bolo_media bolo_bolo_pgdata" "$(facts "' '.join(sorted(v['name'] for v in c['volumes'].values()))")"
 
 echo

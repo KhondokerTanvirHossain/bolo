@@ -36,6 +36,10 @@ Nothing is built on the VM (2 vCPU, 4 GB shared). A deploy stops if `/` has less
 need. It keeps the current and previous image tags and removes older `bolo-*` images; it never touches another site's
 images or containers. `SKIP_SMOKE=1 scripts/deploy.sh` leaves out the public smoke test, for a server DNS doesn't point at yet.
 
+**Images:** Bolo names exact versions (`postgres:17.12-alpine`, `caddy:2.11.9-alpine`), and nothing on the VM should pull
+`postgres:17-alpine`: Clinioo uses that tag, so pulling it makes Clinioo's next deploy restart its database (this happened
+on 2026-12-29). To update Postgres or Caddy, change the version in `deploy/compose.prod.yml` and deploy.
+
 ## Rollback (an older Bolo on the same server)
 
 ```bash
@@ -75,7 +79,7 @@ bolo-api on both servers at once: both would send reminders and run the audio re
    ```bash
    mkdir -m 700 /opt/web-sites/bolo/back-to-ec2 && cd /opt/web-sites/bolo/back-to-ec2 && umask 077
    docker exec bolo-db pg_dump -U bolo -d bolo -Fc > bolo.dump
-   docker run --rm -v bolo_bolo_media:/m:ro postgres:17-alpine tar -C /m --numeric-owner -cf - . > media.tar
+   docker run --rm -v bolo_bolo_media:/m:ro postgres:17.12-alpine tar -C /m --numeric-owner -cf - . > media.tar
    ```
 3. Pipe both to EC2 into a new folder with mode 700. Keep EC2's old data: dump its database there first.
 4. EC2, with only bolo-db running: restore into a **new** database, compare every table's count, then swap the names:
